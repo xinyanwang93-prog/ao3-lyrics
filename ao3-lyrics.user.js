@@ -1,17 +1,17 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.10.2
-// @description  在 AO3 章节显示同步配乐与浮动歌词，支持点击正文播放照片动画。
+// @version      1.12.1
+// @description  按正文在屏幕中央的位置触发配乐提示、照片和游动金鱼。支持逐条淡出及点击播放动画。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
 // @connect      xinyanwang93-prog.github.io
+// @updateURL    https://xinyanwang93-prog.github.io/ao3-lyrics/ao3-lyrics.user.js
+// @downloadURL  https://xinyanwang93-prog.github.io/ao3-lyrics/ao3-lyrics.user.js
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://xinyanwang93-prog.github.io/ao3-lyrics/ao3-lyrics.user.js
-// @downloadURL  https://xinyanwang93-prog.github.io/ao3-lyrics/ao3-lyrics.user.js
 // ==/UserScript==
 
 (() => {
@@ -19,21 +19,29 @@
 
   const MEDIA_BASE = "https://xinyanwang93-prog.github.io/ao3-lyrics/media/";
 
-  // AO3 preset editor format 3
+  // AO3 preset editor format 5
   const CHAPTERS = {
     "/works/95113321/chapters/253989476": {
       "id": "legacy:/works/95113321/chapters/253989476:0",
       "title": "And Then is Heard No More",
-      "audio": "Mili-And-Then-is-Heard-No-More.mp3",
-      "lyrics": "Mili-And-Then-is-Heard-No-More.lrc",
-      "triggerText": "这便是他们需要面对的现实。"
+      "audio": "音乐/And Then is Heard No More.mp3",
+      "lyrics": "音乐/And Then is Heard No More.lrc",
+      "triggerText": "这便是他们需要面对的现实。",
+      "triggerZone": {
+        "width": 100,
+        "height": 30
+      }
     },
     "/works/63298294/chapters/197819821": {
       "id": "32802e09-a125-453a-8adb-965240c2878b",
-      "title": "What a time to be alive",
-      "audio": "uploads/11d29c52fb4779a176889260/Fall-Out-Boy-What-a-Time-To-Be-Alive.mp3",
-      "lyrics": "uploads/ab5fee034a4ea5f15239df3e/Fall-Out-Boy-What-a-Time-To-Be-Alive.lrc",
-      "triggerText": "好了！那么开始吧，小帅哥。"
+      "title": "What a Time To Be Alive",
+      "audio": "音乐/What a Time To Be Alive.mp3",
+      "lyrics": "音乐/What a Time To Be Alive.lrc",
+      "triggerText": "好了！那么开始吧，小帅哥。",
+      "triggerZone": {
+        "width": 100,
+        "height": 30
+      }
     }
   };
 
@@ -43,10 +51,15 @@
       "id": "ca668fd2-86b9-4108-9bd0-954464c2f13d",
       "title": "拍立得1",
       "templateId": "polaroid",
-      "image": "uploads/0e1f0eb53305693020a1d34d/微信图片_20261113234719_50_18.png",
+      "image": "图片/茄子-拍立得.png",
       "blackHoldSeconds": 1,
       "revealSeconds": 3,
-      "triggerText": "茄子"
+      "triggerText": "茄子",
+      "triggerMode": "click",
+      "triggerZone": {
+        "width": 100,
+        "height": 30
+      }
     }
   };
   queueMicrotask(() => installChapterAnimations(ANIMATIONS, MEDIA_BASE));
@@ -57,24 +70,32 @@
     if (!entry || new URLSearchParams(location.search).get("view_full_work") === "true") return;
     const chapters = document.querySelector("#workskin #chapters");
     if (!chapters) {
-      const waiting = new MutationObserver(()=>{
+      const waitingForChapter = new MutationObserver(()=>{
         if (!document.querySelector("#workskin #chapters")) return;
-        waiting.disconnect();
+        waitingForChapter.disconnect();
         installChapterAnimations(config,mediaBase);
       });
-      waiting.observe(document.documentElement,{childList:true,subtree:true});
+      waitingForChapter.observe(document.documentElement,{childList:true,subtree:true});
       return;
     }
     if (chapters.hasAttribute("data-ao3-photo-events")) return;
     const triggers = (Array.isArray(entry) ? entry : [entry]).map(preset => ({
       preset, needle:(preset.triggerText || "").replace(/\s/g,"")
-    })).filter(item => item.needle && item.preset.image);
+    })).filter(({needle,preset}) => needle && (preset.templateId === "goldfish" ? Array.isArray(preset.fish) && preset.fish.length : preset.image));
     if (!triggers.length) return;
     // Bind longer phrases first when two phrases overlap at the same point.
     triggers.sort((left,right)=>right.needle.length-left.needle.length);
-    const actions = new Map(triggers.map(({preset})=>[preset.id,preset]));
+    const clickable = triggers.filter(({preset})=>chapterTriggerMode(preset)==="click");
+    const actions = new Map(clickable.map(({preset})=>[preset.id,preset]));
+    const waiting = new Map();
+    for (const {preset,needle} of triggers) {
+      if (chapterTriggerMode(preset) === "center") {
+        waiting.set(preset.id,{preset,needle,zone:chapterTriggerZone(preset)});
+      }
+    }
     const selector = "[data-ao3-photo-trigger]";
     const excluded = "a,button,input,textarea,select,summary,script,style,noscript,template,[hidden],[aria-hidden='true'],[contenteditable]:not([contenteditable='false']),.landmark,.preface,.notes,.summary,.end.notes";
+    const cueExcluded = "button,input,textarea,select,summary,script,style,noscript,template,[hidden],[aria-hidden='true']:not([data-ao3-photo-trigger]),.landmark,.preface,.notes,.summary";
     const proseSelector = ".userstuff[role='article'], .userstuff.module, .chapter > .userstuff, #chapters > .userstuff";
     const style = document.createElement("style");
     style.textContent = `
@@ -95,13 +116,13 @@
       }
       return getComputedStyle(parent).colorScheme === "dark" ? "#9ccfff" : "#155eae";
     }
-    function proseGroups(root) {
+    function proseGroups(root, exclusions) {
       const groups = [];
       const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
       let group = null;
       for (let node; (node = walker.nextNode());) {
         const parent = node.parentElement;
-        if (!parent || parent.closest(excluded)) { group = null; continue; }
+        if (!parent || parent.closest(exclusions)) { group = null; continue; }
         const chunk = node.data.replace(/\s/g,"");
         if (!chunk) continue;
         const block = parent.closest("p,li,blockquote,div,td,th,pre,h1,h2,h3,h4,h5,h6,figcaption") || root;
@@ -115,9 +136,27 @@
       }
       return groups;
     }
+    function chapterRoots() {
+      let scope = proseSelector;
+      let candidates = [...chapters.querySelectorAll(scope)];
+      if (!candidates.length) { scope = ".userstuff"; candidates = [...chapters.querySelectorAll(scope)]; }
+      return candidates.filter(root =>
+        !root.closest(".preface,.notes,.summary,[hidden]") && !root.parentElement?.closest(scope));
+    }
+    function segments(group,start,end) {
+      const result = [];
+      for (const part of group.parts) {
+        if (part.start >= end) break;
+        if (part.end <= start) continue;
+        const offsets = [];
+        for (let i=0; i<part.node.length; i++) if (!/\s/.test(part.node.data[i])) offsets.push(i);
+        result.push({node:part.node,left:offsets[Math.max(0,start-part.start)],right:offsets[Math.min(part.end,end)-part.start-1]+1});
+      }
+      return result;
+    }
     function collectPieces(groups) {
       const pieces = new Map();
-      for (const {preset,needle} of triggers) {
+      for (const {preset,needle} of clickable) {
         let matched = false;
         for (const group of groups) {
           let from = 0;
@@ -128,15 +167,9 @@
             if (group.occupied.some(item=>start < item.end && end > item.start)) { from = start + 1; continue; }
             group.occupied.push({start,end});
             let first = true;
-            for (const part of group.parts) {
-              if (part.start >= end) break;
-              if (part.end <= start) continue;
-              const offsets = [];
-              for (let i=0; i<part.node.length; i++) if (!/\s/.test(part.node.data[i])) offsets.push(i);
-              const left = offsets[Math.max(0,start-part.start)];
-              const right = offsets[Math.min(part.end,end)-part.start-1]+1;
-              if (!pieces.has(part.node)) pieces.set(part.node,[]);
-              pieces.get(part.node).push({left,right,first,preset});
+            for (const {node,left,right} of segments(group,start,end)) {
+              if (!pieces.has(node)) pieces.set(node,[]);
+              pieces.get(node).push({left,right,first,preset});
               first = false;
             }
             matched = true;
@@ -150,12 +183,7 @@
       observer.disconnect();
       try {
         for (const old of chapters.querySelectorAll(selector)) old.replaceWith(...old.childNodes);
-        let scope = proseSelector;
-        let candidates = [...chapters.querySelectorAll(scope)];
-        if (!candidates.length) { scope = ".userstuff"; candidates = [...chapters.querySelectorAll(scope)]; }
-        const roots = candidates.filter(root =>
-          !root.closest(".preface,.notes,.summary,[hidden]") && !root.parentElement?.closest(scope));
-        const pieces = collectPieces(roots.flatMap(proseGroups));
+        const pieces = clickable.length ? collectPieces(chapterRoots().flatMap(root => proseGroups(root,excluded))) : new Map();
         for (const [node,list] of pieces) {
           const ink = blueInk(node.parentElement);
           for (const part of list.sort((a,b)=>b.left-a.left)) {
@@ -166,13 +194,105 @@
             mark.style.setProperty("--ao3-photo-ink",ink);
             if (part.first) {
               mark.setAttribute("role","button"); mark.tabIndex = 0;
-              mark.setAttribute("aria-haspopup","dialog");
-              mark.setAttribute("aria-label",part.preset.triggerText+"，打开照片");
+              const fish = part.preset.templateId === "goldfish";
+              if (!fish) mark.setAttribute("aria-haspopup","dialog");
+              mark.setAttribute("aria-label",part.preset.triggerText + (fish ? "，放出金鱼" : "，打开照片"));
             } else mark.setAttribute("aria-hidden","true");
             matched.replaceWith(mark); mark.append(matched);
           }
         }
-      } finally { observer.observe(chapters,{childList:true,characterData:true,attributes:true,attributeFilter:["hidden","aria-hidden","class","role"],subtree:true}); }
+        cueRanges = null;
+        scheduleCueCheck();
+      } finally { observer.observe(chapters,{childList:true,characterData:true,attributes:true,attributeFilter:["hidden","aria-hidden","class","style","role","open"],subtree:true}); }
+    }
+    const schools = new Map();
+    let cueRanges = null, cueFrame = 0, layoutWatch = null, watching = false;
+    function scheduleCueCheck() {
+      if (watching && !cueFrame) cueFrame = requestAnimationFrame(checkCues);
+    }
+    function indexCues() {
+      const cues = new Set();
+      for (const {needle} of waiting.values()) cues.add(needle);
+      for (const {pending} of schools.values()) for (const key of pending.keys()) cues.add(key);
+      const ranges = new Map();
+      const groups = chapterRoots().flatMap(root => proseGroups(root,cueExcluded));
+      for (const key of cues) {
+        const group = groups.find(item => item.text.includes(key));
+        if (!group) continue;
+        const start = group.text.indexOf(key);
+        ranges.set(key,segments(group,start,start+key.length).map(({node,left,right}) => {
+          const range = document.createRange();
+          range.setStart(node,left); range.setEnd(node,right);
+          return range;
+        }));
+      }
+      return ranges;
+    }
+    function checkCues() {
+      cueFrame = 0;
+      if (!watching || document.visibilityState === "hidden" || document.getElementById("ao3-chapter-photo-viewer")) return;
+      if (location.pathname.replace(/\/$/,"") !== path || new URLSearchParams(location.search).get("view_full_work") === "true") { closeSchools(); return; }
+      if (!cueRanges) cueRanges = indexCues();
+      // Two presets may watch the same sentence with different zone sizes.
+      for (const {school,pending,zone} of schools.values()) {
+        const ready = [];
+        for (const [key,indices] of pending) {
+          if (!inChapterZone(cueRanges.get(key),zone)) continue;
+          pending.delete(key);
+          ready.push(...indices);
+        }
+        if (ready.length) school.retire(ready.sort((a,b)=>a-b));
+      }
+      const matches = cueRanges;
+      for (const [id,{preset,needle,zone}] of waiting) {
+        if (document.getElementById("ao3-chapter-photo-viewer")) break;
+        if (!inChapterZone(matches.get(needle),zone)) continue;
+        waiting.delete(id);
+        playAnimation(preset);
+      }
+      updateWatch();
+    }
+    function closeSchools() {
+      for (const {school} of schools.values()) school.close();
+    }
+    function updateWatch() {
+      const start = Boolean(waiting.size || schools.size);
+      if (start === watching) return;
+      watching = start;
+      const method = start ? "addEventListener" : "removeEventListener";
+      window[method]("scroll",scheduleCueCheck,true);
+      window[method]("resize",scheduleCueCheck);
+      window[method]("pageshow",scheduleCueCheck);
+      window[method]("popstate",scheduleCueCheck);
+      window[method]("pagehide",closeSchools);
+      window.visualViewport?.[method]("resize",scheduleCueCheck);
+      window.visualViewport?.[method]("scroll",scheduleCueCheck);
+      document[method]("visibilitychange",scheduleCueCheck);
+      chapters[method]("load",scheduleCueCheck,true);
+      if (start && typeof ResizeObserver !== "undefined") {
+        layoutWatch = new ResizeObserver(scheduleCueCheck); layoutWatch.observe(chapters);
+      } else if (!start) {
+        layoutWatch?.disconnect(); layoutWatch = null;
+        cancelAnimationFrame(cueFrame); cueFrame = 0; cueRanges = null;
+      }
+    }
+    function startSchool(preset) {
+      if (schools.has(preset.id)) return;
+      const pending = new Map();
+      preset.fish.forEach((item,index) => {
+        const key = (item.exitText?.trim() || preset.exitText || "").replace(/\s/g,"");
+        if (!key) return;
+        if (!pending.has(key)) pending.set(key,[]);
+        pending.get(key).push(index);
+      });
+      const school = openGoldfishSchool(preset.fish,() => {
+        schools.delete(preset.id);
+        updateWatch();
+      });
+      schools.set(preset.id,{school,pending,zone:chapterTriggerZone(preset)});
+      updateWatch();
+      cueRanges = null;
+      scheduleCueCheck();
     }
     function fetchPhoto(url) {
       return new Promise((resolve,reject)=>{
@@ -197,10 +317,14 @@
       const preset = actions.get(mark.dataset.ao3PhotoTrigger);
       if (!preset) return;
       event.preventDefault();
-      const url = new URL(preset.image.split("/").map(encodeURIComponent).join("/"),mediaBase).href;
       const opener = mark.tabIndex === 0 ? mark : [...chapters.querySelectorAll(selector)].find(
         part=>part.tabIndex===0 && part.dataset.ao3PhotoTrigger===preset.id);
-      openChapterPhoto({preset,url,opener,fallback:()=>fetchPhoto(url)});
+      playAnimation(preset,opener);
+    }
+    function playAnimation(preset,opener) {
+      if (preset.templateId === "goldfish") { startSchool(preset); return; }
+      const url = new URL(preset.image.split("/").map(encodeURIComponent).join("/"),mediaBase).href;
+      openChapterPhoto({preset,url,opener,fallback:()=>fetchPhoto(url),release:scheduleCueCheck});
     }
     let scheduled = false;
     const observer = new MutationObserver(()=>{
@@ -208,9 +332,57 @@
       scheduled = true;
       requestAnimationFrame(()=>{scheduled=false;refresh();});
     });
-    chapters.addEventListener("click",activate);
-    chapters.addEventListener("keydown",activate);
+    if (clickable.length) {
+      chapters.addEventListener("click",activate);
+      chapters.addEventListener("keydown",activate);
+    }
+    updateWatch();
     refresh();
+  }
+
+  function chapterTriggerMode(preset) {
+    if (!preset.templateId) return "center";
+    return preset.triggerMode ?? (preset.templateId === "goldfish" ? "center" : "click");
+  }
+
+  function chapterTriggerZone(preset, validate = false) {
+    const zone = preset.triggerZone;
+    function percent(input, fallback) {
+      if (input == null) return fallback;
+      const number = Number(input);
+      if (Number.isInteger(number) && number >= 5 && number <= 100) return number;
+      if (validate) throw Error("触发区域的宽度和高度须为 5% 到 100% 之间的整数。");
+      return fallback;
+    }
+    return {width:percent(zone?.width,100), height:percent(zone?.height,30)};
+  }
+
+  function inChapterZone(ranges, zone) {
+    if (!ranges?.length || document.visibilityState === "hidden") return false;
+    const view = window.visualViewport;
+    const width = view?.width ?? document.documentElement.clientWidth;
+    const height = view?.height ?? window.innerHeight;
+    if (width <= 0 || height <= 0) return false;
+    const centerX = (view?.offsetLeft ?? 0) + width / 2;
+    const centerY = (view?.offsetTop ?? 0) + height / 2;
+    const halfWidth = width * zone.width / 200, halfHeight = height * zone.height / 200;
+    const left = centerX - halfWidth, right = centerX + halfWidth;
+    const top = centerY - halfHeight, bottom = centerY + halfHeight;
+    return ranges.some(range => {
+      const parent = range.startContainer.parentElement;
+      if (!parent?.isConnected) return false;
+      if (parent.checkVisibility) {
+        if (!parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+      } else {
+        if (getComputedStyle(parent).visibility !== "visible") return false;
+        for (let node = parent; node; node = node.parentElement) {
+          if (getComputedStyle(node).opacity === "0") return false;
+        }
+      }
+      // Measure only the matching characters, including individual lines of a wrapped phrase.
+      return Array.from(range.getClientRects()).some(rect => rect.width > 0 && rect.height > 0 &&
+        rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top);
+    });
   }
 
   function photoTiming(preset, validate = false) {
@@ -232,7 +404,7 @@
   }
 
   function openChapterPhoto({ preset, url, opener, fallback, release, onFrame }) {
-    // AO3 photo viewer revision 4
+    // AO3 photo viewer revision 5
     const shutterDuration = 260;
     const hostId = "ao3-chapter-photo-viewer";
     if (document.getElementById(hostId)) { release?.(); return; }
@@ -335,7 +507,7 @@
       failed = true;
       dialog.dataset.loadError = "true";
       loading.hidden = true; flash.hidden = true; paper.hidden = false;
-      status.textContent = "照片未能载入。关闭后可再次点击正文重试。";
+      status.textContent = opener ? "照片未能载入。关闭后可再次点击重试。" : "照片未能载入。刷新章节后可重试。";
       showClose();
     }
     function contentBounds() {
@@ -513,6 +685,97 @@
     if (sampleRemote) image.crossOrigin = "anonymous";
     image.src = url;
   }
+
+  function openGoldfishSchool(fish, onFinish) {
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    host.dataset.ao3Goldfish = "";
+    host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;display:block!important;overflow:hidden!important;pointer-events:none!important;z-index:9995!important";
+    const root = host.attachShadow({mode:"open"});
+    const style = document.createElement("style");
+    style.textContent = `
+      *,*::before,*::after{box-sizing:border-box;pointer-events:none!important;user-select:none}
+      .swimmer{position:absolute;left:8px;top:var(--lane);width:max(0px,calc(100% - 17ch - 16px));
+        font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:var(--size);
+        animation:travel var(--lap) ease-in-out var(--phase) infinite}
+      .face,.bob,.ink{width:max-content}
+      .face{animation:turn var(--lap) linear var(--phase) infinite}
+      .bob{animation:drift var(--beat) ease-in-out var(--phase) infinite alternate}
+      .ink{margin:0;padding:0;white-space:pre;font:inherit;font-weight:700;line-height:1;letter-spacing:0;
+        direction:ltr;color:var(--color);text-shadow:0 1px 2px #482a249c,0 -1px 1px #fff9}
+      .swimmer.leaving .ink{animation:fade-out var(--fade) ease-in both}
+      @keyframes travel{0%,100%{transform:translateX(0)}50%{transform:translateX(100%)}}
+      @keyframes turn{0%,47%{transform:scaleX(1)}50%,97%{transform:scaleX(-1)}100%{transform:scaleX(1)}}
+      @keyframes drift{from{transform:translateY(-1.3vh) rotate(-3deg)}to{transform:translateY(1.6vh) rotate(3deg)}}
+      @keyframes fade-out{from{opacity:1}to{opacity:0}}
+      @media(prefers-reduced-motion:reduce){
+        .swimmer{animation:none;transform:translateX(var(--rest))}
+        .face{animation:none;transform:scaleX(var(--facing))}
+        .bob{animation:none}
+      }
+    `;
+    root.append(style);
+    const art = [
+      "        _/\\",
+      "  |\\  .'   '-.",
+      "  | ><   )  o >",
+      "  |/  '-.__.-'",
+      "         \\/"
+    ].join("\n");
+    const fadeMs = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 160 : 720;
+    host.style.setProperty("--fade", fadeMs + "ms");
+    const nodes = fish.map(({color}, index) => {
+      const swimmer = document.createElement("div");
+      swimmer.className = "swimmer";
+      const lap = 16 + Math.random() * 12;
+      const lane = 5 + (index + .2 + Math.random() * .6) * 72 / fish.length;
+      const values = {
+        "--lane":lane + "%", "--color":color, "--size":"clamp(8px," + (1.7 + Math.random() * .6) + "vw,13px)",
+        "--lap":lap + "s", "--phase":(-Math.random() * lap) + "s", "--beat":(2 + Math.random() * 2) + "s",
+        "--rest":(4 + Math.random() * 92) + "%", "--facing":index % 2 ? "-1" : "1"
+      };
+      for (const [key,value] of Object.entries(values)) swimmer.style.setProperty(key,value);
+      const face = document.createElement("div"), bob = document.createElement("div"), ink = document.createElement("pre");
+      face.className = "face"; bob.className = "bob"; ink.className = "ink";
+      ink.textContent = art;
+      bob.append(ink); face.append(bob); swimmer.append(face); root.append(swimmer);
+      return swimmer;
+    });
+    document.body.append(host);
+    const queue = [];
+    const claimed = new Set();
+    let remaining = nodes.length, running = false, closed = false, timer = 0;
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      queue.length = 0;
+      host.remove();
+      onFinish?.();
+    }
+    function fadeNext() {
+      if (closed || !queue.length) { running = false; return; }
+      running = true;
+      const node = nodes[queue.shift()];
+      node.classList.add("leaving");
+      timer = setTimeout(() => {
+        node.remove();
+        remaining--;
+        if (remaining === 0) { close(); return; }
+        timer = setTimeout(fadeNext, 140);
+      }, fadeMs);
+    }
+    function retire(indices) {
+      if (closed) return;
+      for (const index of indices) {
+        if (!nodes[index] || claimed.has(index)) continue;
+        claimed.add(index);
+        queue.push(index);
+      }
+      if (!running) fadeNext();
+    }
+    return {retire, close};
+  }
   // END AO3 chapter animations
 
   const hostId = "ao3-chapter-lyrics";
@@ -590,6 +853,7 @@
 
     const root = prose ?? chapters;
     const viewport = window.visualViewport;
+    const zone = chapterTriggerZone(track);
     let ranges = null;
     let pendingFrame = 0;
 
@@ -601,32 +865,16 @@
       ranges = null;
       scheduleCheck();
     });
-    const layoutObserver = new ResizeObserver(scheduleCheck);
+    const layoutObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleCheck);
 
     function checkVisibility() {
       pendingFrame = 0;
       if (document.visibilityState === "hidden") return;
       if (ranges === null) ranges = findTriggerRanges(root, triggerText);
-      const left = viewport?.offsetLeft ?? 0;
-      const top = viewport?.offsetTop ?? 0;
-      const right = left + (viewport?.width ?? document.documentElement.clientWidth);
-      const bottom = top + (viewport?.height ?? window.innerHeight);
-      const visible = ranges.some(range => {
-        const parent = range.startContainer.parentElement;
-        if (parent.checkVisibility) {
-          if (!parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-        } else if (getComputedStyle(parent).visibility !== "visible") {
-          return false;
-        }
-        return Array.from(range.getClientRects()).some(rect =>
-          rect.width > 0 && rect.height > 0 &&
-          rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top,
-        );
-      });
-      if (!visible) return;
+      if (!inChapterZone(ranges,zone)) return;
 
       textObserver.disconnect();
-      layoutObserver.disconnect();
+      layoutObserver?.disconnect();
       document.removeEventListener("scroll", scheduleCheck, true);
       document.removeEventListener("visibilitychange", scheduleCheck);
       window.removeEventListener("resize", scheduleCheck);
@@ -639,7 +887,7 @@
       childList: true, characterData: true, subtree: true, attributes: true,
       attributeFilter: ["class", "style", "hidden", "open"],
     });
-    layoutObserver.observe(root);
+    layoutObserver?.observe(root);
     document.addEventListener("scroll", scheduleCheck, { passive: true, capture: true });
     document.addEventListener("visibilitychange", scheduleCheck);
     window.addEventListener("resize", scheduleCheck);
