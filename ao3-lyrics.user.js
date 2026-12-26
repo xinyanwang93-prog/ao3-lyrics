@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.13.0
-// @description  章节配乐与浮动歌词，带暖金光晕和逐字微颤。支持正文触发、照片和游动金鱼。
+// @version      1.14.0
+// @description  章节配乐与浮动歌词，支持按曲目和歌词行设置文字样式、光晕与逐字微颤。支持正文触发、照片和游动金鱼。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
 // @connect      xinyanwang93-prog.github.io
@@ -791,9 +791,6 @@
   const longestAppearance = 5;
   const secondsPerCharacter = .055;
   const longestTyping = 1.6;
-  const graphemeSegmenter = typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const prose = chapters.querySelector(".userstuff[role='article'], .userstuff.module");
   function findTriggerRanges(root, triggerText) {
@@ -952,7 +949,7 @@
     return Math.min(high, Math.max(low, value));
   }
 
-  // AO3 lyric effects revision 1
+  // AO3 lyric effects revision 2
   const markup = `
     <style>
       :host {
@@ -979,37 +976,40 @@
         overflow-wrap: anywhere;
         paint-order: stroke fill;
         -webkit-text-stroke: clamp(1.75px, .062em, 2.45px) #291009;
-        text-shadow:
-          0 0 .038em #200b04,
-          0 .032em .068em #321105,
-          0 0 .115em #ffdf89,
-          0 0 .28em rgba(255, 145, 38, .84),
-          0 0 .52em rgba(199, 57, 11, .56);
+        --lyric-edge: 0 0 .038em #200b04, 0 .032em .068em #321105;
+        text-shadow: var(--lyric-edge);
         opacity: 0;
         transform: translate(-50%, calc(-50% + var(--drift, 0px))) rotate(var(--angle, 0deg));
         pointer-events: none;
         user-select: none;
       }
+      .lyric-line {
+        font-size: var(--lyric-size, 100%);
+        -webkit-text-stroke-width: clamp(1.75px, .062em, 2.45px);
+        text-shadow: var(--lyric-edge);
+      }
+      .lyric.glowing, .lyric-line.glowing { text-shadow: var(--lyric-edge), var(--lyric-halo); }
       /* Keep spaces and hard line breaks in normal text flow. */
       .lyric-word { display: inline-block; max-width: 100%; vertical-align: top; }
       .lyric-character { opacity: 0; }
       .lyric-character.ink { display: inline-block; transform-origin: 50% 62%; }
       .lyric-character.revealed { opacity: 1; }
       @keyframes ember-tremor {
-        0%, 100% { transform: translate(.010em, -.018em) rotate(-.35deg); }
-        12% { transform: translate(-.015em, .012em) rotate(.4deg); }
-        23% { transform: translate(.005em, .025em) rotate(.18deg); }
-        37% { transform: translate(-.009em, -.013em) rotate(-.52deg); }
-        49% { transform: translate(.016em, .006em) rotate(.28deg); }
-        61% { transform: translate(-.004em, -.024em) rotate(.46deg); }
-        76% { transform: translate(.008em, .018em) rotate(-.32deg); }
-        87% { transform: translate(-.014em, .003em) rotate(.12deg); }
+        0%, 100% { transform: translate(calc(.4px * var(--shake-amplitude)), calc(-.72px * var(--shake-amplitude))) rotate(calc(-.35deg * var(--shake-amplitude))); }
+        12% { transform: translate(calc(-.6px * var(--shake-amplitude)), calc(.48px * var(--shake-amplitude))) rotate(calc(.4deg * var(--shake-amplitude))); }
+        23% { transform: translate(calc(.2px * var(--shake-amplitude)), calc(1px * var(--shake-amplitude))) rotate(calc(.18deg * var(--shake-amplitude))); }
+        37% { transform: translate(calc(-.36px * var(--shake-amplitude)), calc(-.52px * var(--shake-amplitude))) rotate(calc(-.52deg * var(--shake-amplitude))); }
+        49% { transform: translate(calc(.64px * var(--shake-amplitude)), calc(.24px * var(--shake-amplitude))) rotate(calc(.28deg * var(--shake-amplitude))); }
+        61% { transform: translate(calc(-.16px * var(--shake-amplitude)), calc(-.96px * var(--shake-amplitude))) rotate(calc(.46deg * var(--shake-amplitude))); }
+        76% { transform: translate(calc(.32px * var(--shake-amplitude)), calc(.72px * var(--shake-amplitude))) rotate(calc(-.32deg * var(--shake-amplitude))); }
+        87% { transform: translate(calc(-.56px * var(--shake-amplitude)), calc(.12px * var(--shake-amplitude))) rotate(calc(.12deg * var(--shake-amplitude))); }
       }
       @media (prefers-reduced-motion: no-preference) {
-        .lyric-character.ink.revealed {
-          animation: ember-tremor var(--period) ease-in-out var(--phase) infinite paused;
+        .lyric-line.shaking .lyric-character.ink.revealed {
+          animation: ember-tremor calc(var(--period) / var(--shake-rate)) ease-in-out
+            calc(var(--phase) / var(--shake-rate)) infinite paused;
         }
-        .lyric.playing .lyric-character.ink.revealed { animation-play-state: running; }
+        .lyric.playing .lyric-line.shaking .lyric-character.ink.revealed { animation-play-state: running; }
       }
       .player {
         position: absolute;
@@ -1175,16 +1175,108 @@
   }
   document.addEventListener("visibilitychange", syncTremor);
 
-  function setLyricText(text) {
+  // BEGIN AO3 lyric effects helpers
+  function normalizeLyricStyle(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    for (const key of ["glowColor", "textColor"]) {
+      const color = typeof raw[key] === "string" ? raw[key].trim() : "";
+      if (/^#[0-9a-f]{6}$/i.test(color)) out[key] = color.toLowerCase();
+    }
+    for (const [key, min, max] of [
+      ["glowIntensity", 0, 200], ["shakeAmplitude", 0, 4], ["shakeFrequency", 0, 3], ["size", 75, 150],
+    ]) {
+      const input = raw[key];
+      const value = typeof input === "string" && input.trim() ? Number(input) : input;
+      if (Number.isFinite(value)) out[key] = Math.min(max, Math.max(min, key === "size" ? Math.round(value) : value));
+    }
+    for (const key of ["bold", "italic"]) {
+      if (typeof raw[key] === "boolean") out[key] = raw[key];
+    }
+    return out;
+  }
+
+  function normalizeLyricEffects(raw) {
+    return {
+      glowColor: "#ff9126", glowIntensity: 100, shakeAmplitude: 1, shakeFrequency: 1,
+      textColor: "#fff5d9", bold: true, italic: false, size: 100,
+      ...normalizeLyricStyle(raw),
+    };
+  }
+
+  // Only explicit line settings survive a change to the song's defaults.
+  const lyricSettings = new WeakMap();
+  function applyLyricEffects(container, raw) {
+    if (container.classList.contains("lyric-line")) {
+      const style = normalizeLyricStyle(raw);
+      lyricSettings.set(container, style);
+      const parent = lyricSettings.get(container.parentElement) || normalizeLyricEffects();
+      return paintLyricEffects(container, { ...parent, ...style });
+    }
+    const global = normalizeLyricEffects(raw);
+    lyricSettings.set(container, global);
+    paintLyricEffects(container, global);
+    for (const line of container.querySelectorAll(".lyric-line")) {
+      paintLyricEffects(line, { ...global, ...lyricSettings.get(line) });
+    }
+    return global;
+  }
+
+  function paintLyricEffects(container, fx) {
+    container.style.color = fx.textColor;
+    container.style.fontWeight = fx.bold ? "700" : "400";
+    container.style.fontStyle = fx.italic ? "italic" : "normal";
+    container.style.setProperty("--lyric-size", fx.size + "%");
+    const strength = fx.glowIntensity / 100;
+    const rgb = fx.glowColor.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+    // The inner highlight and outer falloff reproduce the original amber palette at 100%.
+    const light = rgb.map(c => Math.round(c + (255 - c) * (.365 + .605 * c / 255)));
+    const dark = rgb.map(c => Math.round(c * (.28 + .5 * (c / 255) ** 2.6)));
+    const halo = (channels, blur, opacity) =>
+      "0 0 " + (blur * (.5 + strength / 2)) + "em rgba(" + channels.join(",") +
+      "," + Math.min(1, opacity * strength) + ")";
+    container.classList.toggle("glowing", strength > 0);
+    container.style.setProperty("--lyric-halo", [
+      halo(light, .115, 1), halo(rgb, .28, .84), halo(dark, .52, .56),
+    ].join(", "));
+    container.classList.toggle("shaking", fx.shakeAmplitude > 0 && fx.shakeFrequency > 0);
+    container.style.setProperty("--shake-amplitude", String(fx.shakeAmplitude));
+    container.style.setProperty("--shake-rate", String(fx.shakeFrequency || 1));
+    return fx;
+  }
+
+  const graphemeSegmenter = typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+  function buildLyricCharacters(container, text, startMs = 0, styles = {}) {
     const graphemes = graphemeSegmenter
       ? Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
       : Array.from(text);
-    const line = document.createDocumentFragment();
-    let word = null;
-    lyricCharacters = graphemes.map((grapheme, index) => {
+    const fragment = document.createDocumentFragment();
+    const defaults = lyricSettings.get(container) || normalizeLyricEffects();
+    let lineIndex = 0;
+    function newLine() {
+      const node = document.createElement("span");
+      node.className = "lyric-line";
+      const key = Math.round(startMs) + ":" + lineIndex++;
+      node.dataset.lineKey = key;
+      const style = normalizeLyricStyle(styles?.[key]);
+      lyricSettings.set(node, style);
+      paintLyricEffects(node, { ...defaults, ...style });
+      fragment.append(node);
+      return node;
+    }
+    let line = newLine(), word = null;
+    const characters = graphemes.map((grapheme, index) => {
       const character = document.createElement("span");
       character.className = "lyric-character";
       character.textContent = grapheme;
+      if (grapheme === "\n" || grapheme === "\r\n") {
+        fragment.append(character);
+        line = newLine();
+        word = null;
+        return character;
+      }
       if (!/^\s+$/u.test(grapheme)) {
         // Offset each glyph once per cue. No per-letter work in the audio frame loop.
         const seed = (index + 1) * 157 + grapheme.codePointAt(0) * 31;
@@ -1207,7 +1299,20 @@
       return character;
     });
     // 先让整句占好位置，再逐字显示。
-    lyric.replaceChildren(line);
+    container.replaceChildren(fragment);
+    return characters;
+  }
+
+  function renderLyricCue(container, text, startMs, track) {
+    const fx = normalizeLyricEffects(track?.lyricEffects);
+    lyricSettings.set(container, fx);
+    paintLyricEffects(container, fx);
+    return buildLyricCharacters(container, text, startMs, track?.lyricStyles);
+  }
+  // END AO3 lyric effects helpers
+
+  function setLyricText(cue) {
+    lyricCharacters = renderLyricCue(lyric, cue.text, Math.round(cue.start * 1000), currentTrack);
     revealedCharacters = 0;
   }
 
@@ -1240,7 +1345,7 @@
     const cue = cues[index];
     if (index !== activeIndex) {
       activeIndex = index;
-      setLyricText(cue.text);
+      setLyricText(cue);
       lyric.hidden = false;
       positionLyric();
     }
@@ -1294,6 +1399,7 @@
   function selectTrack(track) {
     if (currentTrack === track) return;
     currentTrack = track;
+    applyLyricEffects(lyric, track.lyricEffects);
     trackSelect.value = String(tracks.indexOf(track));
     started = false;
     if (sound.hasAttribute("src")) {
