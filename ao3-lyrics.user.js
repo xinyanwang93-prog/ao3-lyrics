@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.14.0
+// @version      1.14.1
 // @description  章节配乐与浮动歌词，支持按曲目和歌词行设置文字样式、光晕与逐字微颤。支持正文触发、照片和游动金鱼。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
@@ -30,6 +30,28 @@
       "triggerZone": {
         "width": 100,
         "height": 43
+      },
+      "lyricEffects": {
+        "glowColor": "#ff9126",
+        "glowIntensity": 100,
+        "shakeAmplitude": 0.2,
+        "shakeFrequency": 0.8,
+        "textColor": "#fff5d9",
+        "bold": true,
+        "italic": false,
+        "size": 100
+      },
+      "lyricStyles": {
+        "20620:0": {
+          "glowColor": "#eaa157",
+          "textColor": "#f05c5c"
+        },
+        "67410:0": {
+          "textColor": "#f35353"
+        },
+        "139570:0": {
+          "textColor": "#f75e5e"
+        }
       }
     }
   };
