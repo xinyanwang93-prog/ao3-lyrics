@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.12.1
+// @version      1.12.2
 // @description  按正文在屏幕中央的位置触发配乐提示、照片和游动金鱼。支持逐条淡出及点击播放动画。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
@@ -29,18 +29,7 @@
       "triggerText": "这便是他们需要面对的现实。",
       "triggerZone": {
         "width": 100,
-        "height": 30
-      }
-    },
-    "/works/63298294/chapters/197819821": {
-      "id": "32802e09-a125-453a-8adb-965240c2878b",
-      "title": "What a Time To Be Alive",
-      "audio": "音乐/What a Time To Be Alive.mp3",
-      "lyrics": "音乐/What a Time To Be Alive.lrc",
-      "triggerText": "好了！那么开始吧，小帅哥。",
-      "triggerZone": {
-        "width": 100,
-        "height": 30
+        "height": 43
       }
     }
   };
@@ -55,11 +44,11 @@
       "blackHoldSeconds": 1,
       "revealSeconds": 3,
       "triggerText": "茄子",
-      "triggerMode": "click",
       "triggerZone": {
         "width": 100,
         "height": 30
-      }
+      },
+      "triggerMode": "click"
     }
   };
   queueMicrotask(() => installChapterAnimations(ANIMATIONS, MEDIA_BASE));
