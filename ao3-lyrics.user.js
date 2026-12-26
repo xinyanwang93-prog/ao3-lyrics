@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.12.2
-// @description  按正文在屏幕中央的位置触发配乐提示、照片和游动金鱼。支持逐条淡出及点击播放动画。
+// @version      1.13.0
+// @description  章节配乐与浮动歌词，带暖金光晕和逐字微颤。支持正文触发、照片和游动金鱼。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
 // @connect      xinyanwang93-prog.github.io
@@ -952,6 +952,7 @@
     return Math.min(high, Math.max(low, value));
   }
 
+  // AO3 lyric effects revision 1
   const markup = `
     <style>
       :host {
@@ -970,22 +971,46 @@
         position: absolute;
         width: max-content;
         max-width: min(78vw, 36rem);
-        color: #fff0d3;
-        font: 700 clamp(1.2rem, 2.9vw, 2.65rem)/1.17 Georgia, "Songti SC", "SimSun", serif;
+        color: #fff5d9;
+        font: 700 clamp(1.2rem, 2.9vw, 2.65rem)/1.25 Georgia, "Songti SC", "SimSun", serif;
         direction: ltr;
         text-align: center;
         white-space: pre-line;
         overflow-wrap: anywhere;
         paint-order: stroke fill;
-        -webkit-text-stroke: 1.6px #2a1611;
-        text-shadow: 0 1px 4px #180f0e, 0 2px 16px #2b1912;
+        -webkit-text-stroke: clamp(1.75px, .062em, 2.45px) #291009;
+        text-shadow:
+          0 0 .038em #200b04,
+          0 .032em .068em #321105,
+          0 0 .115em #ffdf89,
+          0 0 .28em rgba(255, 145, 38, .84),
+          0 0 .52em rgba(199, 57, 11, .56);
         opacity: 0;
         transform: translate(-50%, calc(-50% + var(--drift, 0px))) rotate(var(--angle, 0deg));
         pointer-events: none;
         user-select: none;
       }
+      /* Keep spaces and hard line breaks in normal text flow. */
+      .lyric-word { display: inline-block; max-width: 100%; vertical-align: top; }
       .lyric-character { opacity: 0; }
+      .lyric-character.ink { display: inline-block; transform-origin: 50% 62%; }
       .lyric-character.revealed { opacity: 1; }
+      @keyframes ember-tremor {
+        0%, 100% { transform: translate(.010em, -.018em) rotate(-.35deg); }
+        12% { transform: translate(-.015em, .012em) rotate(.4deg); }
+        23% { transform: translate(.005em, .025em) rotate(.18deg); }
+        37% { transform: translate(-.009em, -.013em) rotate(-.52deg); }
+        49% { transform: translate(.016em, .006em) rotate(.28deg); }
+        61% { transform: translate(-.004em, -.024em) rotate(.46deg); }
+        76% { transform: translate(.008em, .018em) rotate(-.32deg); }
+        87% { transform: translate(-.014em, .003em) rotate(.12deg); }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .lyric-character.ink.revealed {
+          animation: ember-tremor var(--period) ease-in-out var(--phase) infinite paused;
+        }
+        .lyric.playing .lyric-character.ink.revealed { animation-play-state: running; }
+      }
       .player {
         position: absolute;
         right: max(12px, env(safe-area-inset-right));
@@ -1138,18 +1163,51 @@
     revealedCharacters = 0;
   }
 
+  // The audio player owns the animation clock, including buffering and background tabs.
+  let flowing = false;
+  function syncTremor(event) {
+    if (event.type === "playing") flowing = true;
+    else if (event.type !== "visibilitychange") flowing = false;
+    lyric.classList.toggle("playing", flowing && !sound.paused && !document.hidden);
+  }
+  for (const event of ["playing", "waiting", "pause", "ended", "emptied", "error"]) {
+    sound.addEventListener(event, syncTremor);
+  }
+  document.addEventListener("visibilitychange", syncTremor);
+
   function setLyricText(text) {
     const graphemes = graphemeSegmenter
       ? Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
       : Array.from(text);
-    lyricCharacters = graphemes.map(grapheme => {
+    const line = document.createDocumentFragment();
+    let word = null;
+    lyricCharacters = graphemes.map((grapheme, index) => {
       const character = document.createElement("span");
       character.className = "lyric-character";
       character.textContent = grapheme;
+      if (!/^\s+$/u.test(grapheme)) {
+        // Offset each glyph once per cue. No per-letter work in the audio frame loop.
+        const seed = (index + 1) * 157 + grapheme.codePointAt(0) * 31;
+        character.classList.add("ink");
+        character.style.setProperty("--period", (730 + seed % 349) + "ms");
+        character.style.setProperty("--phase", -(seed * 13 % 857) + "ms");
+      }
+      // Transformable spans otherwise wrap in the middle of short English words.
+      if (/^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}]/u.test(grapheme)
+          || (word && /^[’'.,!?;:%-]$/u.test(grapheme))) {
+        if (!word) {
+          word = document.createElement("span");
+          word.className = "lyric-word";
+          line.append(word);
+        }
+      } else {
+        word = null;
+      }
+      (word || line).append(character);
       return character;
     });
     // 先让整句占好位置，再逐字显示。
-    lyric.replaceChildren(...lyricCharacters);
+    lyric.replaceChildren(line);
     revealedCharacters = 0;
   }
 
