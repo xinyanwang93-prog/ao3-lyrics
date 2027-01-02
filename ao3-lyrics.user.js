@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AO3 章节配乐与浮动歌词
 // @namespace    ao3-chapter-lyrics
-// @version      1.14.1
+// @version      1.14.2
 // @description  章节配乐与浮动歌词，支持按曲目和歌词行设置文字样式、光晕与逐字微颤。支持正文触发、照片和游动金鱼。
 // @match        https://archiveofourown.org/works/*
 // @match        https://www.ao3-cn.com/works/*
@@ -51,6 +51,37 @@
         },
         "139570:0": {
           "textColor": "#f75e5e"
+        }
+      }
+    },
+    "/works/95113321/chapters/265774691": {
+      "id": "12705354-6b49-49f8-adf3-34194fbb1f72",
+      "title": "金鱼",
+      "audio": "音乐/金鱼.mp3",
+      "lyrics": "音乐/金鱼.lrc",
+      "triggerText": "金鱼。",
+      "triggerZone": {
+        "width": 100,
+        "height": 47
+      },
+      "lyricEffects": {
+        "glowColor": "#ff9126",
+        "glowIntensity": 100,
+        "shakeAmplitude": 0.2,
+        "shakeFrequency": 1,
+        "textColor": "#fff5d9",
+        "bold": true,
+        "italic": false,
+        "size": 100
+      },
+      "lyricStyles": {
+        "29224:0": {
+          "shakeAmplitude": 0.2
+        },
+        "96176:0": {
+          "glowColor": "#ff2424",
+          "textColor": "#ffdbdb",
+          "shakeAmplitude": 0.4
         }
       }
     }
